@@ -5,6 +5,22 @@ import json
 import requests
 import datetime  # เพิ่มตัวนี้เข้ามาเพื่อใช้งานเรื่องเวลา
 
+# --- ตั้งค่าจำนวนเตียงสูงสุดในวอร์ด ---
+MAX_BED = 20  # ปรับตัวเลขนี้ได้ตามจำนวนเตียงจริงของวอร์ด
+
+# --- รายชื่อตัวอักษร (ทับศัพท์ไทย) ใช้แทนชื่อคนไข้ตามลำดับเตียง ---
+# เตียง 1 = คุณเอ, เตียง 2 = คุณบี, เตียง 3 = คุณซี, ... ไปเรื่อยๆ จนครบ MAX_BED
+LETTER_NAMES = [
+    "เอ", "บี", "ซี", "ดี", "อี", "เอฟ", "จี", "เอช", "ไอ", "เจ",
+    "เค", "แอล", "เอ็ม", "เอ็น", "โอ", "พี", "คิว", "อาร์", "เอส", "ที"
+]
+
+def get_patient_name(bed_num: int) -> str:
+    idx = bed_num - 1
+    if 0 <= idx < len(LETTER_NAMES):
+        return f"คุณ{LETTER_NAMES[idx]}"
+    return f"คุณเตียง {bed_num}"  # เผื่อกรณีเตียงเกินรายชื่อที่เตรียมไว้
+
 # --- เชื่อมต่อ Firebase ---
 if not firebase_admin._apps:
     key_dict = st.secrets["FIREBASE"]
@@ -17,12 +33,11 @@ db = firestore.client()
 
 # --- ฟังก์ชัน ---
 def save_to_firestore(bed, name, urgency, message):
-    # แก้เรื่องเวลาตรงนี้เจ้า
     data = {
-        "bed_id": bed, 
-        "patient_name": name, 
-        "urgency": urgency, 
-        "message": message, 
+        "bed_id": bed,
+        "patient_name": name,
+        "urgency": urgency,
+        "message": message,
         "timestamp": datetime.datetime.now(),
         "status": "waiting",
         "reply_message": None
@@ -30,15 +45,18 @@ def save_to_firestore(bed, name, urgency, message):
     db.collection('nurse_calls').add(data)
 
 # --- หน้าจอหลัก ---
-patient_db = {
-    "เตียง1": "นาย เอ", "เตียง2": "นาย บี", "เตียง3": "นางสาว ซี",
-    "เตียง4": "นาย ดี", "เตียง5": "นางสาว อี", "เตียง6": "นาย เอฟ",
-    "เตียง7": "นาย จี", "เตียง8": "นาง เอช", "เตียง9": "นาย ไอ", "เตียง10": "นาย เจ"
-}
-
 st.title("NexCall - ระบบแจ้งเตือนพยาบาล")
-select_bed = st.selectbox("กรุณาเลือกเตียง:", list(patient_db.keys()))
-patient_name = patient_db[select_bed]
+
+# ให้พิมพ์/เลือกหมายเลขเตียงได้เอง แทนการผูกชื่อคนไข้ตายตัว
+bed_number = st.number_input(
+    "กรุณาระบุหมายเลขเตียง:",
+    min_value=1,
+    max_value=MAX_BED,
+    step=1,
+    value=1
+)
+select_bed = f"เตียง{bed_number}"
+patient_name = get_patient_name(bed_number)
 st.info(f"ผู้ป่วย: {patient_name} ({select_bed})")
 
 # 1. ตรวจสอบสถานะและข้อความจากพยาบาล
@@ -59,26 +77,19 @@ option = st.radio("ความต้องการ:", ["ขอน้ำ", "ข
 message = st.text_input("ระบุเพิ่มเติม:") if option == "อื่นๆ (พิมพ์ข้อความ)" else option
 
 if st.button("ส่งข้อมูล"):
-    # รวมข้อความ
     full_msg = f"{urgency}\n🔔 แจ้งเตือนจาก {select_bed}\n👤 ผู้ป่วย: {patient_name}\n💬: {message}"
 
-    # ส่ง Telegram (ใช้ค่าจาก secrets โดยตรง ชัวร์ที่สุดเจ้า)
     try:
         requests.post(
-            f"https://api.telegram.org/bot{st.secrets['TELEGRAM']['TOKEN']}/sendMessage", 
+            f"https://api.telegram.org/bot{st.secrets['TELEGRAM']['TOKEN']}/sendMessage",
             params={'chat_id': st.secrets['TELEGRAM']['CHAT_ID'], 'text': full_msg}
         )
-        # บันทึกข้อมูล
         save_to_firestore(select_bed, patient_name, urgency, message)
         st.success("ส่งคำขอเรียบร้อยแล้วค่ะ!")
         st.rerun()
     except Exception as e:
         st.error(f"เกิดข้อผิดพลาดในการส่งข้อมูล: {e}")
-# วางโค้ดชุดนี้ไว้ใต้บรรทัดที่ 76 (ชิดซ้ายให้ตรงกับ if บรรทัดที่ 61)
-st.divider() # ขีดเส้นคั่นให้สวยงาม
+
+st.divider()
 if st.button("🔄 อัปเดตสถานะการตอบกลับ"):
-    st.rerun() # กดปุ่มนี้ปุ๊บ แอปจะโหลดใหม่และดึงข้อมูลล่าสุดทันทีเจ้า
-
-
-
-
+    st.rerun()
