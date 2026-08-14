@@ -7,9 +7,10 @@ import pandas as pd
 from datetime import timedelta
 import base64
 
+# --- ตั้งค่าจำนวนเตียงสูงสุด (ต้องตรงกับฝั่งแอปคนไข้ app.py) ---
+MAX_BED = 20
+
 # --- ฟังก์ชันเล่นเสียง ---
-# เปลี่ยนฟังก์ชันเดิมเป็นอันนี้เจ้า
-# แก้ฟังก์ชันนี้ให้เป็นแบบนี้เจ้า
 def play_alert_sound():
     # ให้เปลี่ยนสีพื้นหลังของหน้า Dashboard ทั้งหน้าให้เป็นสีแดงอ่อนๆ เมื่อมีเคสค้าง
     st.markdown("""
@@ -22,17 +23,13 @@ def play_alert_sound():
     st.warning("🚨 มีคนไข้เรียกพยาบาล! โปรดตรวจสอบรายการด้านล่าง")
 
 
-
-
-
-
 # --- เชื่อมต่อ Firebase ---
 if not firebase_admin._apps:
     try:
         key_dict = json.loads(st.secrets["FIREBASE"])
     except:
         key_dict = st.secrets["FIREBASE"]
-        
+
     cred = credentials.Certificate(dict(key_dict))
     firebase_admin.initialize_app(cred)
 
@@ -61,12 +58,12 @@ calls = [doc.to_dict() for doc in calls_ref.stream()]
 
 if calls:
     df = pd.DataFrame(calls)
-    
+
     # จัดการเวลา
     if 'timestamp' in df.columns:
         df['timestamp'] = pd.to_datetime(df['timestamp']) + timedelta(hours=7)
         df['timestamp'] = df['timestamp'].dt.strftime('%d/%m/%Y %H:%M:%S')
- 
+
     # ตรวจสอบว่ามีเคสที่ยังไม่ตอบหรือไม่ (ถ้ามี -> เล่นเสียง)
     has_unreplied = any(val is None or str(val).lower() in ['none', 'nan', ''] for val in df['reply_message'])
     if has_unreplied:
@@ -87,7 +84,9 @@ else:
 
 st.divider()
 st.subheader("💬 ระบบตอบกลับคนไข้")
-target_bed = st.number_input("ระบุเลขเตียง (ใส่เลข):", min_value=1, max_value=10, step=1)
+# แก้ไข: max_value ต้องตรงกับ MAX_BED ของฝั่งคนไข้ (เดิมจำกัดแค่ 10 ทำให้พิมพ์เกิน 10 ไม่ได้
+# และค่าที่ค้างอยู่ในระบบยังเป็นค่า default (1) จึงยิง query ผิดเตียง)
+target_bed = st.number_input("ระบุเลขเตียง (ใส่เลข):", min_value=1, max_value=MAX_BED, step=1)
 reply_text = st.text_input("พิมพ์ข้อความตอบกลับ:")
 
 if st.button("ส่งข้อความ"):
@@ -96,7 +95,7 @@ if st.button("ส่งข้อความ"):
                     .where("bed_id", "==", target_bed_str)\
                     .order_by("timestamp", direction=firestore.Query.DESCENDING)\
                     .limit(1)
-    
+
     docs = list(pending_ref.stream())
     if docs:
         doc = docs[0]
@@ -114,4 +113,3 @@ if st.button('🔁 อัปเดตข้อมูล'):
 
 time.sleep(5)
 st.rerun()
-
