@@ -105,7 +105,7 @@ if st.button("ส่งข้อความ"):
             st.success(f"ตอบกลับ {target_bed_str} เรียบร้อยแล้วค่ะ!")
             st.rerun()
         else:
-            st.warning(f"{target_bed_str} ได้รับการตอบกลับไปแล้วเจ้า")
+            st.warning(f"{target_bed_str} ได้รับการตอบกลับไปแล้วค่ะ")
     else:
         st.warning(f"ไม่พบรายการของ {target_bed_str} ค่ะ")
 
