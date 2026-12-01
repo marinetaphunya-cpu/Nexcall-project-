@@ -1,8 +1,10 @@
 import streamlit as st
+import streamlit.components.v1 as components
 import firebase_admin
 from firebase_admin import credentials, firestore
 import json
 import time
+import base64
 import pandas as pd
 from datetime import timedelta
 
@@ -11,23 +13,61 @@ MAX_BED = 20
 AUDIO_FILE = "alert.mp3"
 
 
-def play_alert_sound(sound_enabled: bool):
-    st.markdown("""
-        <style>
-            .stApp {
-                background-color: #ffebee;
-            }
-        </style>
-    """, unsafe_allow_html=True)
-    st.warning("🚨 มีคนไข้เรียกพยาบาล! โปรดตรวจสอบและกดปุ่มรับทราบด้านล่าง")
+@st.cache_data
+def get_audio_base64(file_path: str):
+    with open(file_path, "rb") as f:
+        return base64.b64encode(f.read()).decode("utf-8")
 
-    if sound_enabled:
-        try:
-            with open(AUDIO_FILE, "rb") as audio_file:
-                audio_bytes = audio_file.read()
-            st.audio(audio_bytes, format="audio/mp3", autoplay=True)
-        except FileNotFoundError:
-            st.caption(f"⚠️ ไม่พบไฟล์ {AUDIO_FILE} ในโฟลเดอร์หลักของโปรเจกต์")
+
+def sync_alert_audio(should_play: bool, tick_id: int):
+    """
+    ซ่อนแถบเครื่องเล่นเสียง (ไม่โชว์แถบเทาบนหน้าจอ)
+    เล่น alert.mp3 วนซ้ำ (loop) ตราบใดที่ should_play == True และหยุดทันทีเมื่อเป็น False
+    """
+    try:
+        audio_b64 = get_audio_base64(AUDIO_FILE)
+    except FileNotFoundError:
+        st.caption(f"⚠️ ไม่พบไฟล์ {AUDIO_FILE} ในโฟลเดอร์หลักของโปรเจกต์")
+        return
+
+    play_flag = "true" if should_play else "false"
+    html_code = f"""
+    <div id="audio-sync-{tick_id}" style="display:none;"></div>
+    <script>
+    (function() {{
+        const shouldPlay = {play_flag};
+        const audioSrc = "data:audio/mp3;base64,{audio_b64}";
+
+        let audioEl = window.__nexcallAudioEl;
+        if (!audioEl) {{
+            audioEl = document.createElement("audio");
+            audioEl.id = "nexcall-bg-audio";
+            audioEl.loop = true;
+            audioEl.playsInline = true;
+            audioEl.preload = "auto";
+            audioEl.style.display = "none";
+            document.body.appendChild(audioEl);
+            window.__nexcallAudioEl = audioEl;
+        }}
+
+        if (audioEl.src !== audioSrc) {{
+            audioEl.src = audioSrc;
+        }}
+        audioEl.loop = true;
+
+        if (shouldPlay) {{
+            const p = audioEl.play();
+            if (p !== undefined) {{
+                p.catch(() => {{}});
+            }}
+        }} else {{
+            audioEl.pause();
+            audioEl.currentTime = 0;
+        }}
+    }})();
+    </script>
+    """
+    components.html(html_code, height=0, width=0)
 
 
 # --- เชื่อมต่อ Firebase ---
@@ -95,10 +135,24 @@ for doc in docs_snapshot:
     if status_val == "waiting" and not is_acked:
         unacked_docs.append(item)
 
-if calls:
-    if len(unacked_docs) > 0:
-        play_alert_sound(st.session_state["sound_enabled"])
+has_unacked = len(unacked_docs) > 0
+should_play_sound = bool(st.session_state["sound_enabled"] and has_unacked)
 
+if has_unacked:
+    st.markdown("""
+        <style>
+            .stApp {
+                background-color: #ffebee;
+            }
+        </style>
+    """, unsafe_allow_html=True)
+    st.warning("🚨 มีคนไข้เรียกพยาบาล! โปรดตรวจสอบและกดปุ่มรับทราบด้านล่าง")
+
+# ซิงก์สถานะเสียง (ซ่อนแถบเครื่องเล่น และเล่นวนซ้ำจนกว่าจะกดรับทราบ)
+sync_alert_audio(should_play_sound, int(time.time() * 1000))
+
+if calls:
+    if has_unacked:
         st.subheader("🔔 รายการรอรับทราบ (กดรับทราบเพื่อหยุดเสียง)")
         for pending in unacked_docs:
             bed_name = pending.get("bed_id") or pending.get("patient_name") or "คนไข้"
