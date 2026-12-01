@@ -1,5 +1,4 @@
 import streamlit as st
-import streamlit.components.v1 as components
 import firebase_admin
 from firebase_admin import credentials, firestore
 import json
@@ -9,10 +8,10 @@ from datetime import timedelta
 
 # --- ตั้งค่าจำนวนเตียงสูงสุด (ต้องตรงกับฝั่งแอปคนไข้ app.py) ---
 MAX_BED = 20
+AUDIO_FILE = "alert.mp3"
 
-# --- ฟังก์ชันเล่นเสียงแจ้งเตือน (ติ๊ง-หน่อง 2 ชุดติดกัน) ---
+
 def play_alert_sound(sound_enabled: bool):
-    # เปลี่ยนสีพื้นหลังของหน้า Dashboard ทั้งหน้าให้เป็นสีแดงอ่อนๆ เมื่อมีเคสค้าง
     st.markdown("""
         <style>
             .stApp {
@@ -23,56 +22,19 @@ def play_alert_sound(sound_enabled: bool):
     st.warning("🚨 มีคนไข้เรียกพยาบาล! โปรดตรวจสอบและกดปุ่มรับทราบด้านล่าง")
 
     if sound_enabled:
-        # ใช้ timestamp ปัจจุบันเพื่อให้ Streamlit รันสคริปต์เสียงใหม่ทุกรอบที่ยังค้างอยู่
-        unique_tick = int(time.time() * 1000)
-        sound_js = f"""
-        <div id="ping-{unique_tick}"></div>
-        <script>
-        (function() {{
-            const AudioCtx = window.AudioContext || window.webkitAudioContext;
-            if (!AudioCtx) return;
-            const ctx = new AudioCtx();
-            if (ctx.state === 'suspended') {{
-                ctx.resume().catch(() => {{}});
-            }}
-
-            function playTone(freq, startTime, duration) {{
-                const osc = ctx.createOscillator();
-                const gain = ctx.createGain();
-                osc.type = 'sine';
-                osc.frequency.setValueAtTime(freq, startTime);
-
-                gain.gain.setValueAtTime(0.001, startTime);
-                gain.gain.exponentialRampToValueAtTime(0.5, startTime + 0.02);
-                gain.gain.exponentialRampToValueAtTime(0.001, startTime + duration);
-
-                osc.connect(gain);
-                gain.connect(ctx.destination);
-                osc.start(startTime);
-                osc.stop(startTime + duration + 0.02);
-            }}
-
-            const now = ctx.currentTime + 0.05;
-
-            // ชุดที่ 1: ติ๊ง - หน่อง
-            playTone(880, now, 0.22);
-            playTone(659.25, now + 0.22, 0.35);
-
-            // เว้นจังหวะสั้นๆ แล้วต่อชุดที่ 2: ติ๊ง - หน่อง
-            const secondStart = now + 0.85;
-            playTone(880, secondStart, 0.22);
-            playTone(659.25, secondStart + 0.22, 0.35);
-        }})();
-        </script>
-        """
-        components.html(sound_js, height=0, width=0)
+        try:
+            with open(AUDIO_FILE, "rb") as audio_file:
+                audio_bytes = audio_file.read()
+            st.audio(audio_bytes, format="audio/mp3", autoplay=True)
+        except FileNotFoundError:
+            st.caption(f"⚠️ ไม่พบไฟล์ {AUDIO_FILE} ในโฟลเดอร์หลักของโปรเจกต์")
 
 
 # --- เชื่อมต่อ Firebase ---
 if not firebase_admin._apps:
     try:
         key_dict = json.loads(st.secrets["FIREBASE"])
-    except:
+    except Exception:
         key_dict = st.secrets["FIREBASE"]
 
     cred = credentials.Certificate(dict(key_dict))
@@ -103,7 +65,7 @@ col_title, col_sound = st.columns([3, 1])
 with col_title:
     st.title("🏥 ศูนย์บัญชาการพยาบาล - NexCall Dashboard")
 with col_sound:
-    st.write("")  # จัดระยะให้ปุ่มตรงกับหัวข้อ
+    st.write("")
     if not st.session_state["sound_enabled"]:
         if st.button("🔇 กดเปิดเสียงแจ้งเตือน", type="primary", use_container_width=True):
             st.session_state["sound_enabled"] = True
@@ -114,69 +76,72 @@ with col_sound:
             st.rerun()
 
 if not st.session_state["sound_enabled"]:
-    st.info("💡 แนะนำ: กรุณากดปุ่ม **'กดเปิดเสียงแจ้งเตือน'** มุมขวาบน 1 ครั้งเพื่อให้ระบบส่งเสียงติ๊ง-หน่องเมื่อมีคนไข้เรียก")
+    st.info("💡 กรุณากดปุ่ม **'กดเปิดเสียงแจ้งเตือน'** 1 ครั้งเพื่อให้ระบบเล่นเสียงเมื่อมีคนไข้เรียก")
 
-# ดึงข้อมูลพร้อมเก็บ Document ID ไว้ใช้กดรับทราบ
-calls_ref = db.collection('nurse_calls').order_by("timestamp", direction=firestore.Query.DESCENDING).limit(20)
+calls_ref = db.collection("nurse_calls").order_by("timestamp", direction=firestore.Query.DESCENDING).limit(20)
 docs_snapshot = list(calls_ref.stream())
 
 calls = []
-unacked_docs = []  # เก็บรายการที่ยังไม่รับทราบและยังไม่ตอบกลับ
+unacked_docs = []
 
 for doc in docs_snapshot:
     item = doc.to_dict()
     item["_doc_id"] = doc.id
     calls.append(item)
 
-    reply_val = str(item.get("reply_message", "")).strip().lower()
-    is_unreplied = (item.get("reply_message") is None) or (reply_val in ["", "none", "nan"])
+    status_val = str(item.get("status", "")).strip().lower()
     is_acked = item.get("acknowledged", False) is True
 
-    # ถ้ายังไม่ตอบกลับ และยังไม่กดรับทราบ -> ถือว่าต้องส่งเสียงเตือน
-    if is_unreplied and not is_acked:
+    if status_val == "waiting" and not is_acked:
         unacked_docs.append(item)
 
 if calls:
-    # ตรวจสอบว่ามีเคสที่ยังไม่รับทราบหรือไม่ (ถ้ามี -> เปลี่ยนจอแดง + เล่นเสียงติ๊งหน่อง)
     if len(unacked_docs) > 0:
         play_alert_sound(st.session_state["sound_enabled"])
 
-        # --- ส่วนปุ่มกดรับทราบด่วน (กดปุ๊บเสียงหยุดปั๊บ) ---
         st.subheader("🔔 รายการรอรับทราบ (กดรับทราบเพื่อหยุดเสียง)")
         for pending in unacked_docs:
-            bed_name = pending.get("bed_id", "ไม่ระบุเตียง")
-            msg_detail = pending.get("message") or pending.get("request") or pending.get("need") or "เรียกพยาบาล"
+            bed_name = pending.get("bed_id") or pending.get("patient_name") or "คนไข้"
+            patient_name = pending.get("patient_name", "")
+            msg_detail = pending.get("message") or "เรียกพยาบาล"
+            urgency = pending.get("urgency", "")
+
+            label_text = (
+                f"**{bed_name}** ({patient_name}) [{urgency}] : {msg_detail}"
+                if patient_name and patient_name != bed_name
+                else f"**{bed_name}** [{urgency}] : {msg_detail}"
+            )
+
             c1, c2 = st.columns([3, 1])
             with c1:
-                st.error(f"**{bed_name}** : {msg_detail}")
+                st.error(label_text)
             with c2:
-                if st.button(f"✅ รับทราบ ({bed_name})", key=f"ack_{pending['_doc_id']}", type="primary", use_container_width=True):
-                    db.collection('nurse_calls').document(pending["_doc_id"]).update({
-                        "acknowledged": True
+                if st.button("✅ รับทราบ", key=f"ack_{pending['_doc_id']}", type="primary", use_container_width=True):
+                    db.collection("nurse_calls").document(pending["_doc_id"]).update({
+                        "acknowledged": True,
+                        "status": "acknowledged"
                     })
                     st.rerun()
 
     df = pd.DataFrame(calls)
 
-    # ซ่อนคอลัมน์ _doc_id ไม่ให้รกตาราง
-    if '_doc_id' in df.columns:
-        df = df.drop(columns=['_doc_id'])
+    if "_doc_id" in df.columns:
+        df = df.drop(columns=["_doc_id"])
 
-    # จัดการเวลา
-    if 'timestamp' in df.columns:
-        df['timestamp'] = pd.to_datetime(df['timestamp']) + timedelta(hours=7)
-        df['timestamp'] = df['timestamp'].dt.strftime('%d/%m/%Y %H:%M:%S')
+    if "timestamp" in df.columns:
+        df["timestamp"] = pd.to_datetime(df["timestamp"]) + timedelta(hours=7)
+        df["timestamp"] = df["timestamp"].dt.strftime("%d/%m/%Y %H:%M:%S")
 
     def highlight_replied(row):
-        val = row.get('reply_message')
-        val_str = str(val).strip()
-        is_acked = row.get('acknowledged', False) is True
-        if val_str == "" or val_str.lower() == "none" or val_str.lower() == "nan":
-            if is_acked:
-                return ['background-color: #fff9c4'] * len(row)  # สีเหลืองอ่อน = รับทราบแล้ว รอตอบกลับ
-            return ['background-color: #fce4ec'] * len(row)      # สีชมพู = ยังไม่รับทราบ
+        status_val = str(row.get("status", "")).strip().lower()
+        is_acked = row.get("acknowledged", False) is True
+
+        if status_val == "waiting" and not is_acked:
+            return ["background-color: #fce4ec"] * len(row)
+        elif status_val == "acknowledged" or is_acked:
+            return ["background-color: #fff9c4"] * len(row)
         else:
-            return ['background-color: #e1bee7'] * len(row)      # สีม่วงอ่อน = ตอบกลับแล้ว
+            return ["background-color: #e1bee7"] * len(row)
 
     st.subheader("สถานะเตียงในวอร์ด (ล่าสุด)")
     st.dataframe(df.style.apply(highlight_replied, axis=1), use_container_width=True)
@@ -190,27 +155,27 @@ reply_text = st.text_input("พิมพ์ข้อความตอบกล�
 
 if st.button("ส่งข้อความ"):
     target_bed_str = f"เตียง{target_bed}"
-    pending_ref = db.collection('nurse_calls')\
-                    .where("bed_id", "==", target_bed_str)\
-                    .order_by("timestamp", direction=firestore.Query.DESCENDING)\
-                    .limit(1)
+    pending_ref = (
+        db.collection("nurse_calls")
+        .where("bed_id", "==", target_bed_str)
+        .order_by("timestamp", direction=firestore.Query.DESCENDING)
+        .limit(1)
+    )
 
     docs = list(pending_ref.stream())
     if docs:
         doc = docs[0]
-        if doc.to_dict().get("reply_message") is None:
-            db.collection('nurse_calls').document(doc.id).update({
-                "reply_message": reply_text,
-                "acknowledged": True
-            })
-            st.success(f"ตอบกลับ {target_bed_str} เรียบร้อยแล้วค่ะ!")
-            st.rerun()
-        else:
-            st.warning(f"{target_bed_str} ได้รับการตอบกลับไปแล้วค่ะ")
+        db.collection("nurse_calls").document(doc.id).update({
+            "reply_message": reply_text,
+            "acknowledged": True,
+            "status": "replied"
+        })
+        st.success(f"ตอบกลับ {target_bed_str} เรียบร้อยแล้วค่ะ!")
+        st.rerun()
     else:
         st.warning(f"ไม่พบรายการของ {target_bed_str} ค่ะ")
 
-if st.button('🔁 อัปเดตข้อมูล'):
+if st.button("🔁 อัปเดตข้อมูล"):
     st.rerun()
 
 time.sleep(5)
