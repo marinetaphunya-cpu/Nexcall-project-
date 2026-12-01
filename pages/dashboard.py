@@ -8,6 +8,7 @@ import base64
 import pandas as pd
 from datetime import timedelta
 
+# --- ตั้งค่าจำนวนเตียงสูงสุด (ต้องตรงกับฝั่งแอปคนไข้ app.py) ---
 MAX_BED = 20
 AUDIO_FILE = "alert.mp3"
 
@@ -18,36 +19,58 @@ def get_audio_base64(file_path: str):
         return base64.b64encode(f.read()).decode("utf-8")
 
 
-def render_loop_audio(should_play: bool, force_play_nonce: int):
-    if not should_play:
-        return
-
+def run_background_loop_audio(should_play: bool, trigger_key: str):
+    """
+    เล่น alert.mp3 แบบซ่อนตัวเล่น (เบื้องหลังล้วนๆ ไม่มีแถบเสียงบนหน้าจอ)
+    เล่นวนซ้ำ (loop) ตราบใดที่ should_play == True และหยุดทันทีเมื่อเป็น False
+    """
     try:
         audio_b64 = get_audio_base64(AUDIO_FILE)
     except FileNotFoundError:
         st.caption(f"⚠️ ไม่พบไฟล์ {AUDIO_FILE} ในโฟลเดอร์หลักของโปรเจกต์")
         return
 
+    play_js_bool = "true" if should_play else "false"
     html_code = f"""
-    <div id="nexcall-audio-box-{force_play_nonce}" style="margin: 4px 0;">
-        <audio id="nexcall-player" src="data:audio/mp3;base64,{audio_b64}" loop playsinline autoplay controls style="height: 32px; width: 100%; max-width: 320px;"></audio>
-    </div>
+    <div id="bg-audio-{trigger_key}" style="display:none;width:0;height:0;overflow:hidden;"></div>
     <script>
     (function() {{
-        const player = document.getElementById("nexcall-player");
-        if (player) {{
+        const shouldPlay = {play_js_bool};
+        const audioSrc = "data:audio/mp3;base64,{audio_b64}";
+
+        let player = window.__nexcallBgPlayer;
+        if (!player) {{
+            player = document.createElement("audio");
+            player.id = "nexcall-bg-player";
             player.loop = true;
-            const promise = player.play();
-            if (promise !== undefined) {{
-                promise.catch(() => {{}});
+            player.playsInline = true;
+            player.preload = "auto";
+            player.style.display = "none";
+            document.body.appendChild(player);
+            window.__nexcallBgPlayer = player;
+        }}
+
+        if (player.src !== audioSrc) {{
+            player.src = audioSrc;
+        }}
+        player.loop = true;
+
+        if (shouldPlay) {{
+            const playPromise = player.play();
+            if (playPromise !== undefined) {{
+                playPromise.catch(() => {{}});
             }}
+        }} else {{
+            player.pause();
+            player.currentTime = 0;
         }}
     }})();
     </script>
     """
-    components.html(html_code, height=44)
+    components.html(html_code, height=0, width=0)
 
 
+# --- เชื่อมต่อ Firebase ---
 if not firebase_admin._apps:
     try:
         key_dict = json.loads(st.secrets["FIREBASE"])
@@ -59,6 +82,7 @@ if not firebase_admin._apps:
 
 db = firestore.client()
 
+# --- ระบบล็อกอินพยาบาล ---
 if "nurse_logged_in" not in st.session_state:
     st.session_state["nurse_logged_in"] = False
 
@@ -73,10 +97,11 @@ if not st.session_state["nurse_logged_in"]:
             st.error("รหัสผ่านไม่ถูกต้อง!")
     st.stop()
 
+# --- Dashboard พยาบาล ---
 if "sound_enabled" not in st.session_state:
     st.session_state["sound_enabled"] = False
-if "audio_nonce" not in st.session_state:
-    st.session_state["audio_nonce"] = 0
+if "prev_unacked_count" not in st.session_state:
+    st.session_state["prev_unacked_count"] = 0
 
 col_title, col_sound = st.columns([3, 1])
 with col_title:
@@ -86,18 +111,14 @@ with col_sound:
     if not st.session_state["sound_enabled"]:
         if st.button("🔇 กดเปิดเสียงแจ้งเตือน", type="primary", use_container_width=True):
             st.session_state["sound_enabled"] = True
-            st.session_state["audio_nonce"] += 1
             st.rerun()
     else:
         if st.button("🔊 เปิดเสียงอยู่ (ปิดเสียง)", use_container_width=True):
             st.session_state["sound_enabled"] = False
             st.rerun()
-        if st.button("▶️ เล่นเสียงเตือนตอนนี้", use_container_width=True):
-            st.session_state["audio_nonce"] += 1
-            st.rerun()
 
 if not st.session_state["sound_enabled"]:
-    st.info("💡 กรุณากดปุ่ม **'กดเปิดเสียงแจ้งเตือน'** 1 ครั้งเพื่อให้ระบบเล่นเสียงเมื่อมีคนไข้เรียก")
+    st.info("💡 แนะนำ: กดปุ่ม **'กดเปิดเสียงแจ้งเตือน'** มุมขวาบน 1 ครั้งตอนเริ่มเวร เพื่อให้ระบบพร้อมแจ้งเตือนเมื่อมีคนไข้เรียก")
 
 calls_ref = db.collection("nurse_calls").order_by("timestamp", direction=firestore.Query.DESCENDING).limit(20)
 docs_snapshot = list(calls_ref.stream())
@@ -116,7 +137,11 @@ for doc in docs_snapshot:
     if status_val == "waiting" and not is_acked:
         unacked_docs.append(item)
 
-has_unacked = len(unacked_docs) > 0
+unacked_count = len(unacked_docs)
+has_unacked = unacked_count > 0
+new_case_arrived = unacked_count > st.session_state["prev_unacked_count"]
+st.session_state["prev_unacked_count"] = unacked_count
+
 should_play_sound = bool(st.session_state["sound_enabled"] and has_unacked)
 
 if has_unacked:
@@ -127,8 +152,15 @@ if has_unacked:
             }
         </style>
     """, unsafe_allow_html=True)
-    st.warning("🚨 มีคนไข้เรียกพยาบาล! โปรดตรวจสอบและกดปุ่มรับทราบด้านล่าง")
-    render_loop_audio(should_play_sound, st.session_state["audio_nonce"])
+
+    if new_case_arrived:
+        st.error(f"🆕🚨 มีข้อความเรียกใหม่เข้ามา {unacked_count} รายการ! กรุณาตรวจสอบและกดรับทราบ")
+    else:
+        st.warning(f"🚨 มีคนไข้รอรับทราบ {unacked_count} รายการ! โปรดตรวจสอบและกดปุ่มรับทราบด้านล่าง")
+
+# เล่นเสียงเบื้องหลังแบบซ่อนแถบ และวนซ้ำจนกว่าจะกดรับทราบ
+audio_signature = f"{int(should_play_sound)}_{unacked_count}_{int(new_case_arrived)}"
+run_background_loop_audio(should_play_sound, audio_signature)
 
 if calls:
     if has_unacked:
