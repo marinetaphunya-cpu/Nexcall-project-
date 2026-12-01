@@ -4,50 +4,39 @@ import firebase_admin
 from firebase_admin import credentials, firestore
 import json
 import time
-import base64
 import pandas as pd
 from datetime import timedelta
 
 # --- ตั้งค่าจำนวนเตียงสูงสุด (ต้องตรงกับฝั่งแอปคนไข้ app.py) ---
 MAX_BED = 20
-AUDIO_FILE = "alert.mp3"
+AUDIO_URL = "https://raw.githubusercontent.com/marinetaphunya-cpu/Nexcall-project-/main/alert.mp3"
 
 
-@st.cache_data
-def get_audio_base64(file_path: str):
-    with open(file_path, "rb") as f:
-        return base64.b64encode(f.read()).decode("utf-8")
-
-
-def run_background_loop_audio(should_play: bool, trigger_key: str):
+def run_parent_loop_audio(should_play: bool, trigger_key: str):
     """
-    เล่น alert.mp3 แบบซ่อนตัวเล่น (เบื้องหลังล้วนๆ ไม่มีแถบเสียงบนหน้าจอ)
-    เล่นวนซ้ำ (loop) ตราบใดที่ should_play == True และหยุดทันทีเมื่อเป็น False
+    ฝังตัวเล่นเสียงไว้ที่หน้าหลัก (window.parent) เพื่อไม่ให้ถูกลบทิ้งตอน st.rerun()
+    ซ่อนตัวเล่นทั้งหมด (ไม่โชว์แถบเสียงบนหน้าจอ) เล่นวนซ้ำ (loop) จนกว่า should_play == False
     """
-    try:
-        audio_b64 = get_audio_base64(AUDIO_FILE)
-    except FileNotFoundError:
-        st.caption(f"⚠️ ไม่พบไฟล์ {AUDIO_FILE} ในโฟลเดอร์หลักของโปรเจกต์")
-        return
-
     play_js_bool = "true" if should_play else "false"
     html_code = f"""
-    <div id="bg-audio-{trigger_key}" style="display:none;width:0;height:0;overflow:hidden;"></div>
+    <div id="sync-{trigger_key}" style="display:none;"></div>
     <script>
     (function() {{
         const shouldPlay = {play_js_bool};
-        const audioSrc = "data:audio/mp3;base64,{audio_b64}";
+        const audioSrc = "{AUDIO_URL}";
+        const targetWin = window.parent || window;
+        const targetDoc = targetWin.document;
 
-        let player = window.__nexcallBgPlayer;
+        let player = targetDoc.getElementById("nexcall-parent-audio");
         if (!player) {{
-            player = document.createElement("audio");
-            player.id = "nexcall-bg-player";
+            player = targetDoc.createElement("audio");
+            player.id = "nexcall-parent-audio";
+            player.src = audioSrc;
             player.loop = true;
             player.playsInline = true;
             player.preload = "auto";
             player.style.display = "none";
-            document.body.appendChild(player);
-            window.__nexcallBgPlayer = player;
+            targetDoc.body.appendChild(player);
         }}
 
         if (player.src !== audioSrc) {{
@@ -56,12 +45,18 @@ def run_background_loop_audio(should_play: bool, trigger_key: str):
         player.loop = true;
 
         if (shouldPlay) {{
-            const playPromise = player.play();
-            if (playPromise !== undefined) {{
-                playPromise.catch(() => {{}});
+            if (player.paused) {{
+                const p = player.play();
+                if (p !== undefined) {{
+                    p.catch(function(err) {{
+                        console.log("Safari blocked autoplay:", err);
+                    }});
+                }}
             }}
         }} else {{
-            player.pause();
+            if (!player.paused) {{
+                player.pause();
+            }}
             player.currentTime = 0;
         }}
     }})();
@@ -158,9 +153,9 @@ if has_unacked:
     else:
         st.warning(f"🚨 มีคนไข้รอรับทราบ {unacked_count} รายการ! โปรดตรวจสอบและกดปุ่มรับทราบด้านล่าง")
 
-# เล่นเสียงเบื้องหลังแบบซ่อนแถบ และวนซ้ำจนกว่าจะกดรับทราบ
-audio_signature = f"{int(should_play_sound)}_{unacked_count}_{int(new_case_arrived)}"
-run_background_loop_audio(should_play_sound, audio_signature)
+# ซิงก์เสียงบนหน้าหลัก (ซ่อนแถบเสียง 100% และเล่นวนซ้ำจนกว่าจะกดรับทราบ)
+audio_signature = f"{int(should_play_sound)}_{unacked_count}_{int(time.time() // 5)}"
+run_parent_loop_audio(should_play_sound, audio_signature)
 
 if calls:
     if has_unacked:
