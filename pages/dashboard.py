@@ -12,54 +12,192 @@ MAX_BED = 20
 AUDIO_URL = "https://raw.githubusercontent.com/marinetaphunya-cpu/Nexcall-project-/main/alert.mp3"
 
 
-def run_parent_loop_audio(should_play: bool, trigger_key: str):
+def play_chime_and_tts(should_play: bool, announcement_text: str, trigger_key: str, repeat_times: int = 2):
     """
     ฝังตัวเล่นเสียงไว้ที่หน้าหลัก (window.parent) เพื่อไม่ให้ถูกลบทิ้งตอน st.rerun()
-    ซ่อนตัวเล่นทั้งหมด (ไม่โชว์แถบเสียงบนหน้าจอ) เล่นวนซ้ำ (loop) จนกว่า should_play == False
+    ลำดับการทำงานต่อ 1 รอบ: เล่น alert.mp3 2 ครั้ง -> อ่านข้อความ (ชื่อเตียง + ข้อความ) ด้วยเสียง AI
+    วนซ้ำตามจำนวน repeat_times (ค่าเริ่มต้น 2 รอบ) และหยุดเมื่อ should_play == False หรือกดรับทราบ
     """
     play_js_bool = "true" if should_play else "false"
+    safe_text = json.dumps(announcement_text, ensure_ascii=False)
+    safe_key = json.dumps(trigger_key, ensure_ascii=False)
+
     html_code = f"""
-    <div id="sync-{trigger_key}" style="display:none;"></div>
+    <div id="nexcall-audio-bridge" style="display:none;"></div>
     <script>
     (function() {{
         const shouldPlay = {play_js_bool};
         const audioSrc = "{AUDIO_URL}";
+        const textToSpeak = {safe_text};
+        const currentKey = {safe_key};
+        const maxRepeats = {repeat_times};
+
         const targetWin = window.parent || window;
         const targetDoc = targetWin.document;
+        const synth = targetWin.speechSynthesis;
 
-        let player = targetDoc.getElementById("nexcall-parent-audio");
-        if (!player) {{
-            player = targetDoc.createElement("audio");
-            player.id = "nexcall-parent-audio";
-            player.src = audioSrc;
-            player.loop = true;
-            player.playsInline = true;
-            player.preload = "auto";
-            player.style.display = "none";
-            targetDoc.body.appendChild(player);
+        function clearTimers() {{
+            if (targetWin.__nexcallTimers && Array.isArray(targetWin.__nexcallTimers)) {{
+                targetWin.__nexcallTimers.forEach(function(t) {{
+                    clearTimeout(t);
+                }});
+            }}
+            targetWin.__nexcallTimers = [];
         }}
 
-        if (player.src !== audioSrc) {{
-            player.src = audioSrc;
+        function scheduleTimer(fn, delayMs) {{
+            const id = setTimeout(fn, delayMs);
+            targetWin.__nexcallTimers.push(id);
+            return id;
         }}
-        player.loop = true;
 
-        if (shouldPlay) {{
-            if (player.paused) {{
-                const p = player.play();
-                if (p !== undefined) {{
-                    p.catch(function(err) {{
-                        console.log("Safari blocked autoplay:", err);
-                    }});
+        function stopAllAlerts() {{
+            targetWin.__nexcallAlertActive = false;
+            targetWin.__nexcallCurrentKey = "";
+            clearTimers();
+
+            if (synth) {{
+                synth.cancel();
+            }}
+
+            const existingAudio = targetDoc.getElementById("nexcall-chime-audio");
+            if (existingAudio) {{
+                existingAudio.onended = null;
+                existingAudio.pause();
+                existingAudio.currentTime = 0;
+            }}
+        }}
+
+        if (!shouldPlay || !textToSpeak) {{
+            stopAllAlerts();
+            return;
+        }}
+
+        // ถ้ากำลังเล่นรายการเดิมอยู่แล้ว ไม่ต้องเริ่มใหม่ซ้ำให้สะดุด
+        if (targetWin.__nexcallAlertActive && targetWin.__nexcallCurrentKey === currentKey) {{
+            return;
+        }}
+
+        stopAllAlerts();
+        targetWin.__nexcallAlertActive = true;
+        targetWin.__nexcallCurrentKey = currentKey;
+
+        let audio = targetDoc.getElementById("nexcall-chime-audio");
+        if (!audio) {{
+            audio = targetDoc.createElement("audio");
+            audio.id = "nexcall-chime-audio";
+            audio.src = audioSrc;
+            audio.preload = "auto";
+            audio.playsInline = true;
+            audio.style.display = "none";
+            targetDoc.body.appendChild(audio);
+        }}
+
+        function playChimeCount(timesLeft, onDone) {{
+            if (!targetWin.__nexcallAlertActive || timesLeft <= 0) {{
+                onDone();
+                return;
+            }}
+
+            audio.onended = null;
+            audio.pause();
+            audio.currentTime = 0;
+
+            audio.onended = function() {{
+                audio.onended = null;
+                scheduleTimer(function() {{
+                    playChimeCount(timesLeft - 1, onDone);
+                }}, 250);
+            }};
+
+            const p = audio.play();
+            if (p !== undefined) {{
+                p.catch(function(err) {{
+                    console.log("Audio play blocked or failed:", err);
+                    onDone();
+                }});
+            }}
+        }}
+
+        function speakText(text, onDone) {{
+            if (!targetWin.__nexcallAlertActive || !synth) {{
+                onDone();
+                return;
+            }}
+
+            synth.cancel();
+            const utter = new SpeechSynthesisUtterance(text);
+            utter.lang = "th-TH";
+            utter.rate = 1.0;
+            utter.pitch = 1.0;
+
+            let finished = false;
+            function doneOnce() {{
+                if (!finished) {{
+                    finished = true;
+                    onDone();
                 }}
             }}
-        }} else {{
-            if (!player.paused) {{
-                player.pause();
-            }}
-            player.currentTime = 0;
+
+            utter.onend = doneOnce;
+            utter.onerror = doneOnce;
+
+            // สำรองเผื่อบางเบราว์เซอร์ไม่ยิง onend บน iPad/Safari
+            const fallbackMs = Math.max(3000, text.length * 140);
+            scheduleTimer(doneOnce, fallbackMs);
+
+            synth.speak(utter);
         }}
+
+        function runCycle(currentRound) {{
+            if (!targetWin.__nexcallAlertActive || currentRound > maxRepeats) {{
+                stopAllAlerts();
+                return;
+            }}
+
+            // รอบที่ currentRound: ดังติ๊งต่อง 2 ครั้ง -> ตามด้วยเสียง AI อ่านชื่อเตียงและข้อความ
+            playChimeCount(2, function() {{
+                if (!targetWin.__nexcallAlertActive) return;
+
+                scheduleTimer(function() {{
+                    if (!targetWin.__nexcallAlertActive) return;
+
+                    speakText(textToSpeak, function() {{
+                        if (!targetWin.__nexcallAlertActive) return;
+
+                        if (currentRound < maxRepeats) {{
+                            scheduleTimer(function() {{
+                                runCycle(currentRound + 1);
+                            }}, 700);
+                        }} else {{
+                            stopAllAlerts();
+                        }}
+                    }});
+                }}, 200);
+            }});
+        }}
+
+        runCycle(1);
     }})();
+    </script>
+    """
+    components.html(html_code, height=0, width=0)
+
+
+def unlock_audio_on_parent():
+    """ปลดล็อกสิทธิ์เสียงและ TTS บนหน้าหลักตอนกดปุ่มเปิดเสียง"""
+    html_code = """
+    <script>
+    (function() {
+        const targetWin = window.parent || window;
+        const synth = targetWin.speechSynthesis;
+        if (synth) {
+            const warmup = new SpeechSynthesisUtterance(" ");
+            warmup.lang = "th-TH";
+            warmup.volume = 0;
+            synth.speak(warmup);
+        }
+    })();
     </script>
     """
     components.html(html_code, height=0, width=0)
@@ -97,6 +235,8 @@ if "sound_enabled" not in st.session_state:
     st.session_state["sound_enabled"] = False
 if "prev_unacked_count" not in st.session_state:
     st.session_state["prev_unacked_count"] = 0
+if "auto_refresh" not in st.session_state:
+    st.session_state["auto_refresh"] = True
 
 col_title, col_sound = st.columns([3, 1])
 with col_title:
@@ -106,10 +246,12 @@ with col_sound:
     if not st.session_state["sound_enabled"]:
         if st.button("🔇 กดเปิดเสียงแจ้งเตือน", type="primary", use_container_width=True):
             st.session_state["sound_enabled"] = True
+            unlock_audio_on_parent()
             st.rerun()
     else:
         if st.button("🔊 เปิดเสียงอยู่ (ปิดเสียง)", use_container_width=True):
             st.session_state["sound_enabled"] = False
+            play_chime_and_tts(False, "", "muted", repeat_times=2)
             st.rerun()
 
 if not st.session_state["sound_enabled"]:
@@ -153,9 +295,16 @@ if has_unacked:
     else:
         st.warning(f"🚨 มีคนไข้รอรับทราบ {unacked_count} รายการ! โปรดตรวจสอบและกดปุ่มรับทราบด้านล่าง")
 
-# ซิงก์เสียงบนหน้าหลัก (ซ่อนแถบเสียง 100% และเล่นวนซ้ำจนกว่าจะกดรับทราบ)
-audio_signature = f"{int(should_play_sound)}_{unacked_count}_{int(time.time() // 5)}"
-run_parent_loop_audio(should_play_sound, audio_signature)
+# เล่นเสียงติ๊งต่อง 2 ครั้ง -> ตามด้วยเสียง AI อ่านชื่อเตียงและข้อความ วนซ้ำ 2 รอบ
+if should_play_sound and unacked_docs:
+    latest_pending = unacked_docs[0]
+    bed_name = str(latest_pending.get("bed_id") or latest_pending.get("patient_name") or "ไม่ระบุเตียง").strip()
+    msg_detail = str(latest_pending.get("message") or "เรียกพยาบาล").strip()
+    announcement_text = f"{bed_name} {msg_detail}"
+    alert_key = f"{latest_pending['_doc_id']}_{bed_name}_{msg_detail}"
+    play_chime_and_tts(True, announcement_text, alert_key, repeat_times=2)
+else:
+    play_chime_and_tts(False, "", "stop_alert", repeat_times=2)
 
 if calls:
     if has_unacked:
@@ -181,6 +330,7 @@ if calls:
                         "acknowledged": True,
                         "status": "acknowledged"
                     })
+                    play_chime_and_tts(False, "", f"acked_{pending['_doc_id']}", repeat_times=2)
                     st.rerun()
 
     df = pd.DataFrame(calls)
@@ -230,13 +380,19 @@ if st.button("ส่งข้อความ"):
             "acknowledged": True,
             "status": "replied"
         })
+        play_chime_and_tts(False, "", f"replied_{doc.id}", repeat_times=2)
         st.success(f"ตอบกลับ {target_bed_str} เรียบร้อยแล้วค่ะ!")
         st.rerun()
     else:
         st.warning(f"ไม่พบรายการของ {target_bed_str} ค่ะ")
 
-if st.button("🔁 อัปเดตข้อมูล"):
-    st.rerun()
+col_ref1, col_ref2 = st.columns([1, 2])
+with col_ref1:
+    if st.button("🔁 อัปเดตข้อมูล", use_container_width=True):
+        st.rerun()
+with col_ref2:
+    st.session_state["auto_refresh"] = st.checkbox("รีเฟรชอัตโนมัติทุก 6 วินาที", value=st.session_state["auto_refresh"])
 
-time.sleep(5)
-st.rerun()
+if st.session_state["auto_refresh"]:
+    time.sleep(6)
+    st.rerun()
