@@ -5,15 +5,32 @@ from firebase_admin import credentials, firestore
 import json
 import requests
 import datetime
+import base64
+from pathlib import Path
 
 # --- ตั้งค่าจำนวนเตียงสูงสุดในวอร์ด ---
 MAX_BED = 20  # ปรับตัวเลขนี้ได้ตามจำนวนเตียงจริงของวอร์ด
 AUDIO_URL = "https://raw.githubusercontent.com/marinetaphunya-cpu/Nexcall-project-/main/alert.mp3"
 
-# --- ตั้งค่า PWA (ใส่ ?v=2 เพื่อบังคับ Safari ไม่ให้ดึงไอคอน/manifest เก่าจากแคช) ---
-CACHE_BUST = "v=2"
-ICON_URL = f"https://raw.githubusercontent.com/marinetaphunya-cpu/Nexcall-project-/main/IMG_9845.jpeg?{CACHE_BUST}"
+# --- ตั้งค่า PWA (ฝังไอคอนจาก IMG_9845.jpeg เป็น Base64 ให้ iPad ดึงใช้ได้ทันที) ---
+CACHE_BUST = "v=3"
+ICON_PATH = Path(__file__).parent / "IMG_9845.jpeg"
+ICON_FALLBACK_URL = f"https://raw.githubusercontent.com/marinetaphunya-cpu/Nexcall-project-/main/IMG_9845.jpeg?{CACHE_BUST}"
 MANIFEST_URL = f"https://raw.githubusercontent.com/marinetaphunya-cpu/Nexcall-project-/main/manifest.json?{CACHE_BUST}"
+
+
+def get_icon_data_uri() -> str:
+    """อ่านไฟล์ IMG_9845.jpeg ใน repo แล้วแปลงเป็น data:image/jpeg;base64,..."""
+    try:
+        if ICON_PATH.exists():
+            b64 = base64.b64encode(ICON_PATH.read_bytes()).decode("utf-8")
+            return f"data:image/jpeg;base64,{b64}"
+    except Exception:
+        pass
+    return ICON_FALLBACK_URL
+
+
+ICON_SRC = get_icon_data_uri()
 
 # --- รายชื่อตัวอักษร (ทับศัพท์ไทย) ใช้แทนชื่อคนไข้ตามลำดับเตียง ---
 # เตียง 1 = คุณเอ, เตียง 2 = คุณบี, เตียง 3 = คุณซี, ... ไปเรื่อยๆ จนครบ MAX_BED
@@ -25,6 +42,9 @@ LETTER_NAMES = [
 
 def inject_pwa_head():
     """ฝัง manifest และแท็ก PWA ลงใน <head> ของหน้าเว็บหลักเพื่อให้กดเพิ่มลงหน้าจอโฮมได้"""
+    safe_icon_src = json.dumps(ICON_SRC)
+    safe_manifest_url = json.dumps(MANIFEST_URL)
+
     html_code = f"""
     <script>
     (function() {{
@@ -33,24 +53,29 @@ def inject_pwa_head():
         const head = targetDoc.head;
         if (!head) return;
 
-        function upsertTag(selector, tagName, attrs) {{
-            let el = head.querySelector(selector);
-            if (!el) {{
-                el = targetDoc.createElement(tagName);
-                head.appendChild(el);
-            }}
-            Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, v));
+        const iconHref = {safe_icon_src};
+        const manifestHref = {safe_manifest_url};
+
+        function replaceAllTags(selector, tagName, attrs) {{
+            head.querySelectorAll(selector).forEach(function(node) {{
+                node.remove();
+            }});
+            const el = targetDoc.createElement(tagName);
+            Object.entries(attrs).forEach(function([k, v]) {{
+                el.setAttribute(k, v);
+            }});
+            head.appendChild(el);
         }}
 
-        upsertTag('link[rel="manifest"]', 'link', {{ rel: 'manifest', href: '{MANIFEST_URL}' }});
-        upsertTag('link[rel="apple-touch-icon"]', 'link', {{ rel: 'apple-touch-icon', href: '{ICON_URL}' }});
-        upsertTag('link[rel="apple-touch-icon-precomposed"]', 'link', {{ rel: 'apple-touch-icon-precomposed', href: '{ICON_URL}' }});
-        upsertTag('link[rel="icon"]', 'link', {{ rel: 'icon', href: '{ICON_URL}' }});
-        upsertTag('meta[name="apple-mobile-web-app-capable"]', 'meta', {{ name: 'apple-mobile-web-app-capable', content: 'yes' }});
-        upsertTag('meta[name="mobile-web-app-capable"]', 'meta', {{ name: 'mobile-web-app-capable', content: 'yes' }});
-        upsertTag('meta[name="apple-mobile-web-app-status-bar-style"]', 'meta', {{ name: 'apple-mobile-web-app-status-bar-style', content: 'default' }});
-        upsertTag('meta[name="apple-mobile-web-app-title"]', 'meta', {{ name: 'apple-mobile-web-app-title', content: 'NexCall' }});
-        upsertTag('meta[name="theme-color"]', 'meta', {{ name: 'theme-color', content: '#0d9488' }});
+        replaceAllTags('link[rel="manifest"]', 'link', {{ rel: 'manifest', href: manifestHref }});
+        replaceAllTags('link[rel="apple-touch-icon"]', 'link', {{ rel: 'apple-touch-icon', href: iconHref }});
+        replaceAllTags('link[rel="apple-touch-icon-precomposed"]', 'link', {{ rel: 'apple-touch-icon-precomposed', href: iconHref }});
+        replaceAllTags('link[rel="icon"]', 'link', {{ rel: 'icon', href: iconHref }});
+        replaceAllTags('meta[name="apple-mobile-web-app-capable"]', 'meta', {{ name: 'apple-mobile-web-app-capable', content: 'yes' }});
+        replaceAllTags('meta[name="mobile-web-app-capable"]', 'meta', {{ name: 'mobile-web-app-capable', content: 'yes' }});
+        replaceAllTags('meta[name="apple-mobile-web-app-status-bar-style"]', 'meta', {{ name: 'apple-mobile-web-app-status-bar-style', content: 'default' }});
+        replaceAllTags('meta[name="apple-mobile-web-app-title"]', 'meta', {{ name: 'apple-mobile-web-app-title', content: 'NexCall' }});
+        replaceAllTags('meta[name="theme-color"]', 'meta', {{ name: 'theme-color', content: '#0d9488' }});
     }})();
     </script>
     """
