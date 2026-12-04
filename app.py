@@ -82,61 +82,72 @@ def play_patient_sound_twice(should_play: bool, trigger_id: str):
     components.html(html_code, height=0, width=0)
 
 
-def render_large_mic_widget(target_input_label: str = "ระบุเพิ่มเติม:"):
+def render_circle_mic_widget(target_input_label: str = "ระบุเพิ่มเติม:"):
     """
-    ปุ่มไมค์ขนาดใหญ่ เห็นชัด กดแล้วพูดภาษาไทย และเติมข้อความลงช่องพิมพ์อัตโนมัติ
+    ปุ่มไมค์วงกลมขนาดกะทัดรัด มีไอคอนไมค์อยู่ตรงกลาง อยู่ใต้กล่องข้อความ
+    กดแล้วพูดภาษาไทย และเติมข้อความลงช่องพิมพ์อัตโนมัติ
     """
     label_json = json.dumps(target_input_label, ensure_ascii=False)
     html_code = f"""
     <style>
-        .nexcall-mic-wrap {{
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-            margin: 6px 0 10px 0;
-            font-family: sans-serif;
-        }}
-        .nexcall-mic-btn {{
-            width: 100%;
-            min-height: 64px;
-            border: none;
-            border-radius: 16px;
-            background: linear-gradient(135deg, #0d9488, #0f766e);
-            color: #ffffff;
-            font-size: 20px;
-            font-weight: 700;
+        .nexcall-circle-mic-box {{
             display: flex;
             align-items: center;
-            justify-content: center;
             gap: 10px;
+            padding: 4px 2px;
+            font-family: sans-serif;
+        }}
+        .nexcall-circle-mic-btn {{
+            width: 48px;
+            height: 48px;
+            min-width: 48px;
+            min-height: 48px;
+            border-radius: 50%;
+            border: none;
+            background: #0d9488;
+            color: #ffffff;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
             cursor: pointer;
-            box-shadow: 0 4px 12px rgba(13, 148, 136, 0.28);
-            transition: transform 0.12s ease, background 0.15s ease;
+            box-shadow: 0 3px 8px rgba(13, 148, 136, 0.28);
+            transition: transform 0.12s ease, background-color 0.15s ease;
             -webkit-tap-highlight-color: transparent;
+            padding: 0;
         }}
-        .nexcall-mic-btn:active {{
-            transform: scale(0.98);
+        .nexcall-circle-mic-btn:active {{
+            transform: scale(0.94);
         }}
-        .nexcall-mic-btn.listening {{
-            background: linear-gradient(135deg, #dc2626, #b91c1c);
-            box-shadow: 0 4px 14px rgba(220, 38, 38, 0.35);
+        .nexcall-circle-mic-btn.listening {{
+            background: #dc2626;
+            box-shadow: 0 3px 10px rgba(220, 38, 38, 0.35);
+            animation: pulseRing 1.2s infinite;
         }}
-        .nexcall-mic-status {{
-            font-size: 14px;
-            color: #334155;
-            background: #f1f5f9;
-            padding: 8px 12px;
-            border-radius: 10px;
-            min-height: 20px;
+        @keyframes pulseRing {{
+            0% {{ box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.45); }}
+            70% {{ box-shadow: 0 0 0 9px rgba(220, 38, 38, 0); }}
+            100% {{ box-shadow: 0 0 0 0 rgba(220, 38, 38, 0); }}
+        }}
+        .nexcall-circle-mic-btn svg {{
+            width: 22px;
+            height: 22px;
+            fill: currentColor;
+        }}
+        .nexcall-circle-mic-hint {{
+            font-size: 13px;
+            color: #475569;
+            line-height: 1.35;
         }}
     </style>
-    <div class="nexcall-mic-wrap">
-        <button type="button" id="nexcall-big-mic-btn" class="nexcall-mic-btn">
-            <span style="font-size: 26px;">🎙️</span>
-            <span id="nexcall-mic-label">กดปุ่มไมค์แล้วพูดได้เลย</span>
+
+    <div class="nexcall-circle-mic-box">
+        <button type="button" id="nexcall-circle-mic-btn" class="nexcall-circle-mic-btn" title="กดเพื่อพูดไมค์" aria-label="กดเพื่อพูดไมค์">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/>
+            </svg>
         </button>
-        <div id="nexcall-mic-status" class="nexcall-mic-status">
-            พร้อมรับเสียงภาษาไทย — กดปุ่มใหญ่ด้านบนแล้วพูดข้อความที่ต้องการ
+        <div id="nexcall-circle-mic-hint" class="nexcall-circle-mic-hint">
+            กดปุ่มไมค์เพื่อพูดเป็นข้อความ
         </div>
     </div>
 
@@ -146,11 +157,14 @@ def render_large_mic_widget(target_input_label: str = "ระบุเพิ่�
         const targetDoc = targetWin.document;
         const inputLabelText = {label_json};
 
-        const btn = document.getElementById("nexcall-big-mic-btn");
-        const labelEl = document.getElementById("nexcall-mic-label");
-        const statusEl = document.getElementById("nexcall-mic-status");
+        const btn = document.getElementById("nexcall-circle-mic-btn");
+        const hintEl = document.getElementById("nexcall-circle-mic-hint");
 
-        const SpeechRecognition = targetWin.SpeechRecognition || targetWin.webkitSpeechRecognition || window.SpeechRecognition || window.webkitSpeechRecognition;
+        const SpeechRecognition =
+            targetWin.SpeechRecognition ||
+            targetWin.webkitSpeechRecognition ||
+            window.SpeechRecognition ||
+            window.webkitSpeechRecognition;
 
         function setStreamlitInputValue(spokenText) {{
             if (!spokenText) return;
@@ -186,8 +200,7 @@ def render_large_mic_widget(target_input_label: str = "ระบุเพิ่�
         if (!SpeechRecognition) {{
             btn.disabled = true;
             btn.style.background = "#94a3b8";
-            labelEl.textContent = "เบราว์เซอร์นี้ไม่รองรับไมค์พูดเป็นข้อความ";
-            statusEl.textContent = "แนะนำให้เปิดผ่าน Google Chrome หรือ Safari เวอร์ชันล่าสุด แล้วพิมพ์ลงช่องด้านล่างแทนได้ครับ";
+            hintEl.textContent = "เบราว์เซอร์นี้ไม่รองรับการพูดไมค์ สามารถพิมพ์ลงช่องด้านบนได้ตามปกติ";
             return;
         }}
 
@@ -208,8 +221,7 @@ def render_large_mic_widget(target_input_label: str = "ระบุเพิ่�
             recognition.onstart = function() {{
                 isListening = true;
                 btn.classList.add("listening");
-                labelEl.textContent = "กำลังฟัง... กดอีกครั้งเพื่อหยุด";
-                statusEl.textContent = "กำลังฟังเสียงภาษาไทย พูดได้เลยครับ...";
+                hintEl.textContent = "กำลังฟัง... พูดได้เลย (กดอีกครั้งเพื่อหยุด)";
             }};
 
             recognition.onresult = function(event) {{
@@ -220,24 +232,26 @@ def render_large_mic_widget(target_input_label: str = "ระบุเพิ่�
                 transcript = transcript.trim();
                 if (transcript) {{
                     setStreamlitInputValue(transcript);
-                    statusEl.textContent = 'แปลงเป็นข้อความแล้ว: "' + transcript + '" — ตรวจสอบแล้วกดปุ่มส่งข้อมูลได้เลย';
+                    hintEl.textContent = 'แปลงข้อความแล้ว: "' + transcript + '"';
                 }}
             }};
 
             recognition.onerror = function(event) {{
-                let errMsg = "เกิดข้อผิดพลาดในการใช้ไมค์ (" + event.error + ")";
+                let errMsg = "ใช้งานไมค์ไม่ได้ (" + event.error + ")";
                 if (event.error === "not-allowed" || event.error === "service-not-allowed") {{
-                    errMsg = "กรุณาอนุญาตการเข้าถึงไมโครโฟนในเบราว์เซอร์ก่อนใช้งานครับ";
+                    errMsg = "กรุณาอนุญาตการใช้ไมโครโฟนในเบราว์เซอร์ก่อนครับ";
                 }} else if (event.error === "no-speech") {{
-                    errMsg = "ไม่ได้ยินเสียงพูด ลองกดปุ่มไมค์แล้วพูดใหม่อีกครั้งครับ";
+                    errMsg = "ไม่ได้ยินเสียง ลองกดไมค์แล้วพูดใหม่อีกครั้งครับ";
                 }}
-                statusEl.textContent = errMsg;
+                hintEl.textContent = errMsg;
             }};
 
             recognition.onend = function() {{
                 isListening = false;
                 btn.classList.remove("listening");
-                labelEl.textContent = "กดปุ่มไมค์แล้วพูดได้เลย";
+                if (hintEl.textContent.startsWith("กำลังฟัง")) {{
+                    hintEl.textContent = "กดปุ่มไมค์เพื่อพูดเป็นข้อความ";
+                }}
             }};
 
             try {{
@@ -245,14 +259,13 @@ def render_large_mic_widget(target_input_label: str = "ระบุเพิ่�
             }} catch (e) {{
                 isListening = false;
                 btn.classList.remove("listening");
-                labelEl.textContent = "กดปุ่มไมค์แล้วพูดได้เลย";
-                statusEl.textContent = "ไม่สามารถเริ่มฟังเสียงได้ ลองกดใหม่อีกครั้งครับ";
+                hintEl.textContent = "เริ่มฟังเสียงไม่ได้ ลองกดใหม่อีกครั้งครับ";
             }}
         }});
     }})();
     </script>
     """
-    components.html(html_code, height=125)
+    components.html(html_code, height=62)
 
 
 # --- เชื่อมต่อ Firebase ---
@@ -334,9 +347,11 @@ st.subheader("ระดับความด่วน")
 urgency = st.radio("เลือกความเร่งด่วน:", ["🟢 ปกติ(รอได้)", "🟡 กึ่งด่วน", "🔴 ฉุกเฉิน"])
 option = st.radio("ความต้องการ:", ["ขอน้ำ", "ขอห้องน้ำ", "ขอยาแก้ปวด", "อื่นๆ (พิมพ์ข้อความ)"])
 
-# แสดงปุ่มไมค์ขนาดใหญ่ + ช่องพิมพ์ข้อความเพื่อให้พูดแล้วแปลงลงช่องได้ทันที
-render_large_mic_widget(target_input_label="ระบุเพิ่มเติม:")
-message = st.text_input("ระบุเพิ่มเติม:") if option == "อื่นๆ (พิมพ์ข้อความ)" else option
+if option == "อื่นๆ (พิมพ์ข้อความ)":
+    message = st.text_input("ระบุเพิ่มเติม:")
+    render_circle_mic_widget(target_input_label="ระบุเพิ่มเติม:")
+else:
+    message = option
 
 if st.button("ส่งข้อมูล", type="primary"):
     final_message = message.strip() if isinstance(message, str) else str(message)
