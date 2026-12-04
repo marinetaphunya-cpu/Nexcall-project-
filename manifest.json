@@ -9,14 +9,14 @@
   "orientation": "portrait-primary",
   "icons": [
     {
-      "src": "https://raw.githubusercontent.com/marinetaphunya-cpu/Nexcall-project-/main/icon-192.png",
+      "src": "https://raw.githubusercontent.com/marinetaphunya-cpu/Nexcall-project-/main/IMG_9845.jpeg",
       "sizes": "192x192",
-      "type": "image/png"
+      "type": "image/jpeg"
     },
     {
-      "src": "https://raw.githubusercontent.com/marinetaphunya-cpu/Nexcall-project-/main/icon-512.png",
+      "src": "https://raw.githubusercontent.com/marinetaphunya-cpu/Nexcall-project-/main/IMG_9845.jpeg",
       "sizes": "512x512",
-      "type": "image/png"
+      "type": "image/jpeg"
     }
   ]
 }
