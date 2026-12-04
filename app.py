@@ -10,12 +10,48 @@ import datetime
 MAX_BED = 20  # ปรับตัวเลขนี้ได้ตามจำนวนเตียงจริงของวอร์ด
 AUDIO_URL = "https://raw.githubusercontent.com/marinetaphunya-cpu/Nexcall-project-/main/alert.mp3"
 
+# --- ตั้งค่า PWA (Manifest + ไอคอนจาก GitHub repo) ---
+ICON_URL = "https://raw.githubusercontent.com/marinetaphunya-cpu/Nexcall-project-/main/IMG_9845.jpeg"
+MANIFEST_URL = "https://raw.githubusercontent.com/marinetaphunya-cpu/Nexcall-project-/main/manifest.json"
+
 # --- รายชื่อตัวอักษร (ทับศัพท์ไทย) ใช้แทนชื่อคนไข้ตามลำดับเตียง ---
 # เตียง 1 = คุณเอ, เตียง 2 = คุณบี, เตียง 3 = คุณซี, ... ไปเรื่อยๆ จนครบ MAX_BED
 LETTER_NAMES = [
     "เอ", "บี", "ซี", "ดี", "อี", "เอฟ", "จี", "เอช", "ไอ", "เจ",
     "เค", "แอล", "เอ็ม", "เอ็น", "โอ", "พี", "คิว", "อาร์", "เอส", "ที"
 ]
+
+
+def inject_pwa_head():
+    """ฝัง manifest และแท็ก PWA ลงใน <head> ของหน้าเว็บหลักเพื่อให้กดเพิ่มลงหน้าจอโฮมได้"""
+    html_code = f"""
+    <script>
+    (function() {{
+        const targetDoc = (window.parent || window).document;
+        const head = targetDoc.head;
+        if (!head) return;
+
+        function upsertTag(selector, tagName, attrs) {{
+            let el = head.querySelector(selector);
+            if (!el) {{
+                el = targetDoc.createElement(tagName);
+                head.appendChild(el);
+            }}
+            Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, v));
+        }}
+
+        upsertTag('link[rel="manifest"]', 'link', {{ rel: 'manifest', href: '{MANIFEST_URL}' }});
+        upsertTag('link[rel="apple-touch-icon"]', 'link', {{ rel: 'apple-touch-icon', href: '{ICON_URL}' }});
+        upsertTag('link[rel="icon"]', 'link', {{ rel: 'icon', href: '{ICON_URL}' }});
+        upsertTag('meta[name="apple-mobile-web-app-capable"]', 'meta', {{ name: 'apple-mobile-web-app-capable', content: 'yes' }});
+        upsertTag('meta[name="mobile-web-app-capable"]', 'meta', {{ name: 'mobile-web-app-capable', content: 'yes' }});
+        upsertTag('meta[name="apple-mobile-web-app-status-bar-style"]', 'meta', {{ name: 'apple-mobile-web-app-status-bar-style', content: 'default' }});
+        upsertTag('meta[name="apple-mobile-web-app-title"]', 'meta', {{ name: 'apple-mobile-web-app-title', content: 'NexCall' }});
+        upsertTag('meta[name="theme-color"]', 'meta', {{ name: 'theme-color', content: '#0d9488' }});
+    }})();
+    </script>
+    """
+    components.html(html_code, height=0, width=0)
 
 
 def get_patient_name(bed_num: int) -> str:
@@ -295,6 +331,7 @@ def save_to_firestore(bed, name, urgency, message):
 
 
 # --- หน้าจอหลัก ---
+inject_pwa_head()
 st.title("NexCall - ระบบแจ้งเตือนพยาบาล")
 
 # ให้พิมพ์/เลือกหมายเลขเตียงได้เอง แทนการผูกชื่อคนไข้ตายตัว
