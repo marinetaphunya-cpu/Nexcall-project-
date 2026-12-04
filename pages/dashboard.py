@@ -236,7 +236,8 @@ with col_sound:
 if not st.session_state["sound_enabled"]:
     st.info("💡 แนะนำ: กดปุ่ม **'กดเปิดเสียงแจ้งเตือน'** มุมขวาบน 1 ครั้งตอนเริ่มเวร เพื่อให้ระบบพร้อมแจ้งเตือนเมื่อมีคนไข้เรียก")
 
-calls_ref = db.collection("nurse_calls").order_by("timestamp", direction=firestore.Query.DESCENDING).limit(20)
+# ดึงข้อมูลย้อนหลังสูงสุด 200 รายการ เพื่อใช้ทั้งหน้างานและสรุปสถิตินำเสนอผลงาน
+calls_ref = db.collection("nurse_calls").order_by("timestamp", direction=firestore.Query.DESCENDING).limit(200)
 docs_snapshot = list(calls_ref.stream())
 
 calls = []
@@ -319,14 +320,69 @@ if calls:
                     play_chime_and_tts_mp3(False, "", f"acked_{pending['_doc_id']}", repeat_times=2)
                     st.rerun()
 
-    df = pd.DataFrame(calls)
+    df_raw = pd.DataFrame(calls)
+    df_export = df_raw.drop(columns=["_doc_id"], errors="ignore").copy()
 
-    if "_doc_id" in df.columns:
-        df = df.drop(columns=["_doc_id"])
+    if "timestamp" in df_export.columns:
+        df_export["timestamp_thai"] = pd.to_datetime(df_export["timestamp"]) + timedelta(hours=7)
+        df_export["timestamp_str"] = df_export["timestamp_thai"].dt.strftime("%d/%m/%Y %H:%M:%S")
+        df_export["hour_of_day"] = df_export["timestamp_thai"].dt.strftime("%H:00")
+    else:
+        df_export["timestamp_str"] = ""
+        df_export["hour_of_day"] = "ไม่ระบุ"
 
-    if "timestamp" in df.columns:
-        df["timestamp"] = pd.to_datetime(df["timestamp"]) + timedelta(hours=7)
-        df["timestamp"] = df["timestamp"].dt.strftime("%d/%m/%Y %H:%M:%S")
+    # --- ส่วนสรุปสถิติสำหรับดูภาพรวมและนำเสนอผลงาน ---
+    st.divider()
+    st.subheader("📊 สรุปสถิติความต้องการผู้ป่วย (สำหรับติดตามและนำเสนอผลงาน)")
+
+    total_calls = len(df_export)
+    top_need = (
+        df_export["message"].fillna("ไม่ระบุ").astype(str).mode()[0]
+        if "message" in df_export.columns and not df_export.empty
+        else "-"
+    )
+    top_bed = (
+        df_export["bed_id"].fillna("ไม่ระบุ").astype(str).mode()[0]
+        if "bed_id" in df_export.columns and not df_export.empty
+        else "-"
+    )
+    acked_ratio = (
+        round(((total_calls - unacked_count) / total_calls) * 100, 1)
+        if total_calls > 0
+        else 0.0
+    )
+
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("จำนวนการเรียกทั้งหมด", f"{total_calls} ครั้ง")
+    m2.metric("ความต้องการที่พบบ่อยสุด", top_need)
+    m3.metric("เตียงที่เรียกบ่อยสุด", top_bed)
+    m4.metric("อัตราการรับทราบ/ตอบกลับ", f"{acked_ratio}%")
+
+    g1, g2 = st.columns(2)
+    with g1:
+        st.markdown("**สัดส่วนความต้องการของผู้ป่วย**")
+        if "message" in df_export.columns:
+            need_counts = df_export["message"].fillna("ไม่ระบุ").astype(str).value_counts()
+            st.bar_chart(need_counts)
+
+    with g2:
+        st.markdown("**สัดส่วนระดับความเร่งด่วน (Triage)**")
+        if "urgency" in df_export.columns:
+            urgency_counts = df_export["urgency"].fillna("ไม่ระบุ").astype(str).value_counts()
+            st.bar_chart(urgency_counts)
+
+    csv_data = df_export.drop(columns=["timestamp", "timestamp_thai"], errors="ignore").to_csv(index=False).encode("utf-8-sig")
+    st.download_button(
+        label="📥 ดาวน์โหลดข้อมูลสถิติ (CSV สำหรับนำไปทำสไลด์/บอร์ดนำเสนอ)",
+        data=csv_data,
+        file_name="nexcall_ward_statistics.csv",
+        mime="text/csv"
+    )
+
+    # --- ตารางสถานะเตียงล่าสุด ---
+    df_display = df_export.drop(columns=["timestamp", "timestamp_thai", "hour_of_day"], errors="ignore").head(20).copy()
+    if "timestamp_str" in df_display.columns:
+        df_display["timestamp"] = df_display.pop("timestamp_str")
 
     def highlight_replied(row):
         status_val = str(row.get("status", "")).strip().lower()
@@ -339,8 +395,8 @@ if calls:
         else:
             return ["background-color: #e1bee7"] * len(row)
 
-    st.subheader("สถานะเตียงในวอร์ด (ล่าสุด)")
-    st.dataframe(df.style.apply(highlight_replied, axis=1), use_container_width=True)
+    st.subheader("สถานะเตียงในวอร์ด (20 รายการล่าสุด)")
+    st.dataframe(df_display.style.apply(highlight_replied, axis=1), use_container_width=True)
 else:
     st.info("ยังไม่มีคำขอเข้ามาในระบบ")
 
