@@ -10,9 +10,10 @@ import datetime
 MAX_BED = 20  # ปรับตัวเลขนี้ได้ตามจำนวนเตียงจริงของวอร์ด
 AUDIO_URL = "https://raw.githubusercontent.com/marinetaphunya-cpu/Nexcall-project-/main/alert.mp3"
 
-# --- ตั้งค่า PWA (Manifest + ไอคอนจาก GitHub repo) ---
-ICON_URL = "https://raw.githubusercontent.com/marinetaphunya-cpu/Nexcall-project-/main/IMG_9845.jpeg"
-MANIFEST_URL = "https://raw.githubusercontent.com/marinetaphunya-cpu/Nexcall-project-/main/manifest.json"
+# --- ตั้งค่า PWA (ใส่ ?v=2 เพื่อบังคับ Safari ไม่ให้ดึงไอคอน/manifest เก่าจากแคช) ---
+CACHE_BUST = "v=2"
+ICON_URL = f"https://raw.githubusercontent.com/marinetaphunya-cpu/Nexcall-project-/main/IMG_9845.jpeg?{CACHE_BUST}"
+MANIFEST_URL = f"https://raw.githubusercontent.com/marinetaphunya-cpu/Nexcall-project-/main/manifest.json?{CACHE_BUST}"
 
 # --- รายชื่อตัวอักษร (ทับศัพท์ไทย) ใช้แทนชื่อคนไข้ตามลำดับเตียง ---
 # เตียง 1 = คุณเอ, เตียง 2 = คุณบี, เตียง 3 = คุณซี, ... ไปเรื่อยๆ จนครบ MAX_BED
@@ -27,7 +28,8 @@ def inject_pwa_head():
     html_code = f"""
     <script>
     (function() {{
-        const targetDoc = (window.parent || window).document;
+        const targetWin = window.parent || window;
+        const targetDoc = targetWin.document;
         const head = targetDoc.head;
         if (!head) return;
 
@@ -42,6 +44,7 @@ def inject_pwa_head():
 
         upsertTag('link[rel="manifest"]', 'link', {{ rel: 'manifest', href: '{MANIFEST_URL}' }});
         upsertTag('link[rel="apple-touch-icon"]', 'link', {{ rel: 'apple-touch-icon', href: '{ICON_URL}' }});
+        upsertTag('link[rel="apple-touch-icon-precomposed"]', 'link', {{ rel: 'apple-touch-icon-precomposed', href: '{ICON_URL}' }});
         upsertTag('link[rel="icon"]', 'link', {{ rel: 'icon', href: '{ICON_URL}' }});
         upsertTag('meta[name="apple-mobile-web-app-capable"]', 'meta', {{ name: 'apple-mobile-web-app-capable', content: 'yes' }});
         upsertTag('meta[name="mobile-web-app-capable"]', 'meta', {{ name: 'mobile-web-app-capable', content: 'yes' }});
