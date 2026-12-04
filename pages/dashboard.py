@@ -217,6 +217,8 @@ if "prev_unacked_count" not in st.session_state:
     st.session_state["prev_unacked_count"] = 0
 if "auto_refresh" not in st.session_state:
     st.session_state["auto_refresh"] = True
+if "show_stats" not in st.session_state:
+    st.session_state["show_stats"] = False
 
 col_title, col_sound = st.columns([3, 1])
 with col_title:
@@ -236,7 +238,6 @@ with col_sound:
 if not st.session_state["sound_enabled"]:
     st.info("💡 แนะนำ: กดปุ่ม **'กดเปิดเสียงแจ้งเตือน'** มุมขวาบน 1 ครั้งตอนเริ่มเวร เพื่อให้ระบบพร้อมแจ้งเตือนเมื่อมีคนไข้เรียก")
 
-# ดึงข้อมูลย้อนหลังสูงสุด 200 รายการ เพื่อใช้ทั้งหน้างานและสรุปสถิตินำเสนอผลงาน
 calls_ref = db.collection("nurse_calls").order_by("timestamp", direction=firestore.Query.DESCENDING).limit(200)
 docs_snapshot = list(calls_ref.stream())
 
@@ -293,6 +294,8 @@ if should_play_sound and unacked_docs:
 else:
     play_chime_and_tts_mp3(False, "", "stop_alert", repeat_times=2)
 
+df_export = pd.DataFrame()
+
 if calls:
     if has_unacked:
         st.subheader("🔔 รายการรอรับทราบ (กดรับทราบเพื่อหยุดเสียง)")
@@ -326,61 +329,10 @@ if calls:
     if "timestamp" in df_export.columns:
         df_export["timestamp_thai"] = pd.to_datetime(df_export["timestamp"]) + timedelta(hours=7)
         df_export["timestamp_str"] = df_export["timestamp_thai"].dt.strftime("%d/%m/%Y %H:%M:%S")
-        df_export["hour_of_day"] = df_export["timestamp_thai"].dt.strftime("%H:00")
     else:
         df_export["timestamp_str"] = ""
-        df_export["hour_of_day"] = "ไม่ระบุ"
 
-    # --- ส่วนสรุปสถิติสำหรับดูภาพรวมและนำเสนอผลงาน ---
-    st.divider()
-    st.subheader("📊 สรุปสถิติความต้องการผู้ป่วย (สำหรับติดตามและนำเสนอผลงาน)")
-
-    total_calls = len(df_export)
-    top_need = (
-        df_export["message"].fillna("ไม่ระบุ").astype(str).mode()[0]
-        if "message" in df_export.columns and not df_export.empty
-        else "-"
-    )
-    top_bed = (
-        df_export["bed_id"].fillna("ไม่ระบุ").astype(str).mode()[0]
-        if "bed_id" in df_export.columns and not df_export.empty
-        else "-"
-    )
-    acked_ratio = (
-        round(((total_calls - unacked_count) / total_calls) * 100, 1)
-        if total_calls > 0
-        else 0.0
-    )
-
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("จำนวนการเรียกทั้งหมด", f"{total_calls} ครั้ง")
-    m2.metric("ความต้องการที่พบบ่อยสุด", top_need)
-    m3.metric("เตียงที่เรียกบ่อยสุด", top_bed)
-    m4.metric("อัตราการรับทราบ/ตอบกลับ", f"{acked_ratio}%")
-
-    g1, g2 = st.columns(2)
-    with g1:
-        st.markdown("**สัดส่วนความต้องการของผู้ป่วย**")
-        if "message" in df_export.columns:
-            need_counts = df_export["message"].fillna("ไม่ระบุ").astype(str).value_counts()
-            st.bar_chart(need_counts)
-
-    with g2:
-        st.markdown("**สัดส่วนระดับความเร่งด่วน (Triage)**")
-        if "urgency" in df_export.columns:
-            urgency_counts = df_export["urgency"].fillna("ไม่ระบุ").astype(str).value_counts()
-            st.bar_chart(urgency_counts)
-
-    csv_data = df_export.drop(columns=["timestamp", "timestamp_thai"], errors="ignore").to_csv(index=False).encode("utf-8-sig")
-    st.download_button(
-        label="📥 ดาวน์โหลดข้อมูลสถิติ (CSV สำหรับนำไปทำสไลด์/บอร์ดนำเสนอ)",
-        data=csv_data,
-        file_name="nexcall_ward_statistics.csv",
-        mime="text/csv"
-    )
-
-    # --- ตารางสถานะเตียงล่าสุด ---
-    df_display = df_export.drop(columns=["timestamp", "timestamp_thai", "hour_of_day"], errors="ignore").head(20).copy()
+    df_display = df_export.drop(columns=["timestamp", "timestamp_thai"], errors="ignore").head(20).copy()
     if "timestamp_str" in df_display.columns:
         df_display["timestamp"] = df_display.pop("timestamp_str")
 
@@ -428,12 +380,69 @@ if st.button("ส่งข้อความ"):
     else:
         st.warning(f"ไม่พบรายการของ {target_bed_str} ค่ะ")
 
-col_ref1, col_ref2 = st.columns([1, 2])
+# --- แสดงส่วนสถิติเฉพาะเมื่อกดปุ่ม "ดูสถิติ" ---
+if st.session_state["show_stats"] and not df_export.empty:
+    st.divider()
+    st.subheader("📊 สรุปสถิติความต้องการผู้ป่วย (สำหรับติดตามและนำเสนอผลงาน)")
+
+    total_calls = len(df_export)
+    top_need = (
+        df_export["message"].fillna("ไม่ระบุ").astype(str).mode()[0]
+        if "message" in df_export.columns and not df_export.empty
+        else "-"
+    )
+    top_bed = (
+        df_export["bed_id"].fillna("ไม่ระบุ").astype(str).mode()[0]
+        if "bed_id" in df_export.columns and not df_export.empty
+        else "-"
+    )
+    acked_ratio = (
+        round(((total_calls - unacked_count) / total_calls) * 100, 1)
+        if total_calls > 0
+        else 0.0
+    )
+
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("จำนวนการเรียกทั้งหมด", f"{total_calls} ครั้ง")
+    m2.metric("ความต้องการที่พบบ่อยสุด", top_need)
+    m3.metric("เตียงที่เรียกบ่อยสุด", top_bed)
+    m4.metric("อัตราการรับทราบ/ตอบกลับ", f"{acked_ratio}%")
+
+    g1, g2 = st.columns(2)
+    with g1:
+        st.markdown("**สัดส่วนความต้องการของผู้ป่วย**")
+        if "message" in df_export.columns:
+            need_counts = df_export["message"].fillna("ไม่ระบุ").astype(str).value_counts()
+            st.bar_chart(need_counts)
+
+    with g2:
+        st.markdown("**สัดส่วนระดับความเร่งด่วน (Triage)**")
+        if "urgency" in df_export.columns:
+            urgency_counts = df_export["urgency"].fillna("ไม่ระบุ").astype(str).value_counts()
+            st.bar_chart(urgency_counts)
+
+    csv_data = df_export.drop(columns=["timestamp", "timestamp_thai"], errors="ignore").to_csv(index=False).encode("utf-8-sig")
+    st.download_button(
+        label="📥 ดาวน์โหลดข้อมูลสถิติ (CSV)",
+        data=csv_data,
+        file_name="nexcall_ward_statistics.csv",
+        mime="text/csv"
+    )
+elif st.session_state["show_stats"] and df_export.empty:
+    st.info("ยังไม่มีข้อมูลสถิติให้แสดงครับ")
+
+# --- แถวล่างสุด: ปุ่มเดิมอยู่ซ้าย ปุ่ม "ดูสถิติ" อยู่ใต้สุดขวามือ ---
+col_ref1, col_ref2, col_stats_btn = st.columns([1.2, 2.3, 1.3])
 with col_ref1:
     if st.button("🔁 อัปเดตข้อมูล", use_container_width=True):
         st.rerun()
 with col_ref2:
     st.session_state["auto_refresh"] = st.checkbox("รีเฟรชอัตโนมัติทุก 6 วินาที", value=st.session_state["auto_refresh"])
+with col_stats_btn:
+    stats_btn_label = "🔼 ซ่อนสถิติ" if st.session_state["show_stats"] else "📊 ดูสถิติ"
+    if st.button(stats_btn_label, use_container_width=True):
+        st.session_state["show_stats"] = not st.session_state["show_stats"]
+        st.rerun()
 
 if st.session_state["auto_refresh"]:
     time.sleep(6)
